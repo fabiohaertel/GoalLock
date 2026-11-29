@@ -5,6 +5,8 @@ bounce around the pitch; draw walls with your mouse or finger to fence them in,
 and lock every ball inside a goal net. Inspired by classic territory-capture
 games, but your walls can take any shape.
 
+![Preview](assets/GoalLock.png)
+
 > **Status: complete MVP.** The full game loop works in desktop and mobile
 > browsers, with mouse or touch: draw walls, capture balls, win or lose, and
 > restart. All roadmap phases are done and every acceptance scenario in the
