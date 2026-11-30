@@ -60,8 +60,13 @@ function square(x: number, y: number, size: number): [number, number][] {
   ];
 }
 
-/** A started drawing shorter than the minimum length: rejected, so a foul (D3). */
+/** A started drawing canceled by the browser: a foul (D3, D8), wherever the orbs are. */
 function foulDrawing(world: GameWorld): GameEvent[] {
+  return [...world.pointerDown(input(100, 100)), ...world.pointerMove(input(160, 100)), ...world.pointerCancel()];
+}
+
+/** A started drawing released shorter than the minimum length (40). */
+function shortDrawing(world: GameWorld): GameEvent[] {
   return [
     ...world.pointerDown(input(100, 100)),
     ...world.pointerMove(input(110, 100)),
@@ -194,11 +199,25 @@ describe('§9 acceptance (headless)', () => {
     expect(world.isDrawing).toBe(false);
   });
 
-  it('Start drawing, then release short → the drawing is rejected as a foul', () => {
-    const world = worldWith(() => [makeOrb(800, 500, 0, 0, 12)]);
-    expect(foulDrawing(world)).toEqual([
-      { kind: 'attemptFailed', attempt: { kind: 'rejected', reason: 'tooShort' } },
-    ]);
+  it('Start drawing, then release short → the line disappears: no wall and no foul (§3.3, D3)', () => {
+    // Even with no fouls allowed, a short drawing never ends the game.
+    const world = worldWith(() => [makeOrb(800, 500, 0, 0, 12)], { maxFailedAttempts: 0 });
+    expect(shortDrawing(world)).toEqual([]);
+    expect(shortDrawing(world)).toEqual([]);
+    expect(world.status).toBe('playing');
+    expect(world.progress.failedAttempts).toBe(0);
+    expect(world.walls).toEqual([]);
+    expect(world.isDrawing).toBe(false);
+    expect(world.previewPath).toEqual([]);
+    // The next drawing works as usual.
+    expect(draw(world, [[100, 200], [300, 200]]).map((e) => e.kind)).toEqual(['wallCreated']);
+  });
+
+  it('A ball touching a short drawing while it is drawn still cancels it as a foul (D2)', () => {
+    const world = worldWith(() => [makeOrb(130, 100, 0, 0, 12), makeOrb(800, 500, 0, 0, 12)]);
+    // The path reaches within the ball's radius before it is long enough.
+    const events = [...world.pointerDown(input(100, 100)), ...world.pointerMove(input(125, 100))];
+    expect(events.map((e) => e.kind)).toEqual(['attemptFailed']);
     expect(world.progress.failedAttempts).toBe(1);
   });
 
@@ -465,5 +484,38 @@ describe('level progression (D10)', () => {
     world.restart();
     expect(world.level).toBe(5);
     expect(world.progress.score).toBe(0);
+  });
+});
+
+describe('maximum capture area per level (D5, D10)', () => {
+  /** The verdict of a closed square of `size` around a still orb, with the given level's limits. */
+  function squareVerdict(level: number, size: number): string | undefined {
+    const center = 300;
+    const world = worldWith(() => [makeOrb(center, center, 0, 0, 12), makeOrb(800, 500, 0, 0, 12)], {
+      ...levelConfig(level, DEFAULT_GAMEPLAY_CONFIG),
+      maxFailedAttempts: 10,
+    });
+    const events = draw(world, square(center - size / 2, center - size / 2, size), true);
+    const created = events.find((e) => e.kind === 'wallCreated');
+    if (created?.kind !== 'wallCreated') throw new Error('expected a wall');
+    const enclosed = world.orbs[0];
+    return created.capture.evaluations.find((e) => e.orbs.some((orb) => orb === enclosed))?.verdict;
+  }
+
+  it('rejects regions of the old 15% limit already on level 1 (7.5%)', () => {
+    // 290 × 290 ≈ 13.5% of the arena: captured before the areas were halved.
+    expect(squareVerdict(1, 290)).toBe('tooLarge');
+    // 200 × 200 = 6.4% of the arena.
+    expect(squareVerdict(1, 200)).toBe('captured');
+  });
+
+  it('gets stricter as the levels advance', () => {
+    expect(squareVerdict(10, 200)).toBe('tooLarge'); // 6.4% > 4%
+    expect(squareVerdict(10, 150)).toBe('captured'); // 3.6% ≤ 4%
+    expect(squareVerdict(14, 150)).toBe('tooLarge'); // 3.6% > 3%
+  });
+
+  it('still lets a ball be captured at the hardest level (3%)', () => {
+    expect(squareVerdict(100, 130)).toBe('captured'); // 2.7% ≤ 3%
   });
 });

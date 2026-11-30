@@ -127,6 +127,8 @@ test.describe('desktop', () => {
       const info = await layoutInfo(page);
       expectUsableLayout(info);
       expect(await page.evaluate(() => JSON.stringify(window.__goalLock?.world.walls))).toBe(wallsBefore);
+      // The stadium follows the arena on every resize (all these windows are large enough for it).
+      expect(await page.evaluate(() => window.__goalLock?.scene.stadiumShown)).toBe(true);
 
       // The wall's arena position maps into the new arena rectangle, at the same relative spot.
       const top = await arenaToPage(page, wallX, 0);
@@ -161,6 +163,8 @@ test.describe('mobile (Pixel 7, touch)', () => {
     expect(info.placement).toBe('top');
     expectUsableLayout(info);
     expect(info.pixelRatio).toBe(2); // Pixel 7 is 2.625×, capped at 2.
+    // Phones have no stadium around the field, so the arena keeps its full size (REQUIREMENTS §5.4).
+    expect(await page.evaluate(() => window.__goalLock?.scene.stadiumShown)).toBe(false);
 
     const touchAction = await page.evaluate(
       () => getComputedStyle(document.getElementById('game') as HTMLElement).touchAction,
@@ -173,8 +177,29 @@ test.describe('mobile (Pixel 7, touch)', () => {
     expect(await page.evaluate(() => window.__goalLock?.world.progress.failedAttempts)).toBe(0);
     expect(await page.evaluate(() => window.__goalLock?.world.status)).toBe('playing');
 
-    // …but a too-short touch stroke is; with no fouls allowed it ends the game…
+    // …nor is a touch stroke released too short: it just disappears…
     await touchDrag(page, [tap, await arenaToPage(page, 40, 30), await arenaToPage(page, 50, 30)]);
+    expect(await page.evaluate(() => window.__goalLock?.world.progress.failedAttempts)).toBe(0);
+    expect(await page.evaluate(() => window.__goalLock?.world.status)).toBe('playing');
+
+    // …but a touch stroke along a ball's path is a foul (the ball touches it); with no fouls
+    // allowed it ends the game…
+    const [from, to] = await page.evaluate(() => {
+      const orb = window.__goalLock?.world.orbs[0];
+      if (orb === undefined) throw new Error('no orb');
+      const speed = Math.hypot(orb.velocity.x, orb.velocity.y);
+      const dir = speed > 0 ? { x: orb.velocity.x / speed, y: orb.velocity.y / speed } : { x: 1, y: 0 };
+      const clamp = (x: number, y: number) => ({ x: Math.min(Math.max(x, 5), 995), y: Math.min(Math.max(y, 5), 620) });
+      return [
+        clamp(orb.position.x - dir.x * 30, orb.position.y - dir.y * 30),
+        clamp(orb.position.x + dir.x * 150, orb.position.y + dir.y * 150),
+      ];
+    });
+    const stroke = [];
+    for (let i = 0; i <= 6; i++) {
+      stroke.push(await arenaToPage(page, from.x + ((to.x - from.x) * i) / 6, from.y + ((to.y - from.y) * i) / 6));
+    }
+    await touchDrag(page, stroke);
     await expect.poll(() => page.evaluate(() => window.__goalLock?.world.status)).toBe('defeat');
 
     // …and the HUD restart button works with touch.

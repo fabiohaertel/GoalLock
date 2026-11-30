@@ -148,7 +148,7 @@ describe('stress: many orbs and walls', () => {
   });
 
   it.each([11, 12, 13])('stays consistent at the hardest level (D10 limits, seed %i)', (seed) => {
-    // 16 orbs at 300 units/s with an 8% capture area; fouls never end the run.
+    // 16 orbs at 300 units/s with a 3% capture area; fouls never end the run.
     const hardest = levelConfig(1000, DEFAULT_GAMEPLAY_CONFIG);
     expect(hardest.initialOrbCount).toBe(16);
     expectConsistent(stressRun(seed, { ...hardest, maxFailedAttempts: 1_000_000 }, 60));
@@ -158,5 +158,41 @@ describe('stress: many orbs and walls', () => {
     expectConsistent(
       stressRun(seed, { initialOrbCount: 30, orbRadius: 25, orbSpeed: 300, maxCaptureAreaRatio: 0.05 }, 40),
     );
+  });
+});
+
+describe('stress: orbs never lock together as twins (REQUIREMENTS §3.2)', () => {
+  // Before 2026-11-30, two touching orbs could travel locked together, bouncing off each other
+  // on every frame for up to 161 frames in a row in these games (heard as static, §5.5).
+  it.each([1, 5, 10, 14])('no pair bounces off each other on more than 15 frames in a row (level %i)', (level) => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const config = { ...levelConfig(level, DEFAULT_GAMEPLAY_CONFIG), maxFailedAttempts: 1_000_000 };
+      const world = new GameWorld({
+        config,
+        levelConfig: (_level, base) => base,
+        spawnOrbs: (cfg, arena) => createOrbs(cfg, arena, createSeededRandom(seed)),
+      });
+      // Three corridors across the field, drawn instantly.
+      for (const y of [150, 300, 450]) {
+        world.pointerDown(input({ x: 5, y }));
+        for (let x = 5; x <= 995; x += 10) world.pointerMove(input({ x, y }));
+        world.pointerUp(input({ x: 995, y }));
+      }
+      const streaks = new Map<string, number>();
+      let longest = 0;
+      for (let frame = 0; frame < 60 * 30; frame++) {
+        const bouncing = new Set<string>();
+        for (const event of world.update(FRAME)) {
+          if (event.kind === 'collision' && event.collision.kind === 'orb') bouncing.add(event.collision.orbIds.join('-'));
+        }
+        for (const key of bouncing) {
+          const streak = (streaks.get(key) ?? 0) + 1;
+          streaks.set(key, streak);
+          longest = Math.max(longest, streak);
+        }
+        for (const key of [...streaks.keys()]) if (!bouncing.has(key)) streaks.delete(key);
+      }
+      expect(longest, `seed ${String(seed)}`).toBeLessThanOrEqual(15);
+    }
   });
 });

@@ -24,8 +24,8 @@ function square(x: number, y: number, size: number): RegionWall {
 }
 
 describe('maxCaptureArea', () => {
-  it('is 15% of the arena area by default', () => {
-    expect(maxArea).toBeCloseTo(ARENA.width * ARENA.height * 0.15, 9);
+  it('is 7.5% of the arena area by default', () => {
+    expect(maxArea).toBeCloseTo(ARENA.width * ARENA.height * 0.075, 9);
   });
 
   it('follows the configured ratio', () => {

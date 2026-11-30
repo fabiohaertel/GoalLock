@@ -81,9 +81,16 @@ describe('goal sound cue (REQUIREMENTS §5.5)', () => {
   });
 
   it('does not play for a foul, which whistles instead', () => {
-    const world = worldWith(() => [makeOrb(800, 500, 0, 0, 12)]);
-    const events = draw(world, [[100, 100], [120, 100]]); // too short
+    const world = worldWith(() => [makeOrb(300, 100, 0, 0, 12)]);
+    const events = draw(world, [[100, 100], [500, 100]]); // through the orb: canceled, a foul
     expect(soundCuesFor(events)).toEqual({ kick: false, whistles: 1, goal: false });
+  });
+
+  it('plays nothing for a drawing released too short: it is discarded, not a foul (§3.3)', () => {
+    const world = worldWith(() => [makeOrb(800, 500, 0, 0, 12)]);
+    const events = draw(world, [[100, 100], [120, 100]]);
+    expect(events).toEqual([]);
+    expect(soundCuesFor(events)).toEqual({ kick: false, whistles: 0, goal: false });
   });
 });
 

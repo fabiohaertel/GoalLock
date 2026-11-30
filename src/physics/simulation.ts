@@ -28,6 +28,13 @@ export interface PhysicsEnvironment {
 const MAX_TRAVEL_PER_SUBSTEP = 0.5;
 
 /**
+ * Two orbs never leave a bounce off each other heading within this angle of
+ * each other (REQUIREMENTS §3.2): 12°. Otherwise they could lock together as
+ * "twins", bouncing off each other on every sub-step.
+ */
+export const MIN_DIVERGENCE_RADIANS = (12 * Math.PI) / 180;
+
+/**
  * A bounce: an orb's direction changed because it hit something
  * (REQUIREMENTS §5.5). Overlaps resolved without a velocity change are not
  * reported, so an orb resting against a wall stays silent.
@@ -46,7 +53,9 @@ export type OrbCollision =
  *   Wall endpoints act as rounded corners.
  * - Orb–orb collisions are elastic along the contact normal, with mass
  *   proportional to radius². Afterwards each orb keeps its own speed, so
- *   collisions change directions but no orb speeds up or slows down.
+ *   collisions change directions but no orb speeds up or slows down. If the
+ *   two leave less than `MIN_DIVERGENCE_RADIANS` apart, they are turned away
+ *   from each other to exactly that angle, so they never lock together.
  * - Captured or stopped orbs are ignored entirely.
  *
  * Long steps are split into sub-steps so no orb travels more than half its
@@ -244,7 +253,33 @@ function resolveOrbPair(first: Orb, second: Orb): boolean {
 
   first.velocity = withSpeed(firstVelocity, firstSpeed, scale(normal, -1));
   second.velocity = withSpeed(secondVelocity, secondSpeed, normal);
+  spreadApart(first, second, normal);
   return true;
+}
+
+/**
+ * When two orbs leave a bounce heading less than `MIN_DIVERGENCE_RADIANS`
+ * apart, turns both symmetrically about their mean direction, each to its
+ * own side (`normal` points from `first` to `second`), so they head exactly
+ * that angle apart. Speeds are kept (REQUIREMENTS §3.2).
+ */
+function spreadApart(first: Orb, second: Orb, normal: Vec2): void {
+  const firstSpeed = length(first.velocity);
+  const secondSpeed = length(second.velocity);
+  if (firstSpeed === 0 || secondSpeed === 0) return;
+  const firstDirection = scale(first.velocity, 1 / firstSpeed);
+  const secondDirection = scale(second.velocity, 1 / secondSpeed);
+  if (dot(firstDirection, secondDirection) <= Math.cos(MIN_DIVERGENCE_RADIANS)) return;
+
+  const mean = normalize(add(firstDirection, secondDirection));
+  // Perpendicular to the mean direction, towards the side `second` is on.
+  let side = { x: -mean.y, y: mean.x };
+  if (dot(side, normal) < 0) side = scale(side, -1);
+  const half = MIN_DIVERGENCE_RADIANS / 2;
+  const along = scale(mean, Math.cos(half));
+  const across = scale(side, Math.sin(half));
+  first.velocity = scale(subtract(along, across), firstSpeed);
+  second.velocity = scale(add(along, across), secondSpeed);
 }
 
 /** Rescales `velocity` to `speed`; uses `fallbackDirection` if the velocity is zero. */

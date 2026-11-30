@@ -197,11 +197,13 @@ describe('WallBuilder — drawing safety (REQUIREMENTS §3.7)', () => {
     expect(outcome).toEqual({ kind: 'rejected', reason: 'touchesOrb', orbId: orb.id });
   });
 
-  it('rejects strokes shorter than the minimum length', () => {
-    expect(draw(new WallBuilder(ARENA, options), [[100, 100], [120, 100]])).toEqual({
-      kind: 'rejected',
-      reason: 'tooShort',
-    });
+  it('discards strokes shorter than the minimum length instead of rejecting them (§3.3, D3)', () => {
+    const builder = new WallBuilder(ARENA, options);
+    expect(draw(builder, [[100, 100], [120, 100]])).toEqual({ kind: 'discarded', reason: 'tooShort' });
+    expect(builder.isDrawing).toBe(false);
+    // Just under and at the minimum length (40).
+    expect(draw(builder, [[100, 100], [139, 100]])).toEqual({ kind: 'discarded', reason: 'tooShort' });
+    expectWall(draw(builder, [[100, 200], [141, 200]]));
   });
 
   it('discards a press canceled by the browser before it started drawing, without an outcome', () => {
@@ -236,7 +238,7 @@ describe('WallBuilder — drawing safety (REQUIREMENTS §3.7)', () => {
     const orb = makeOrb(300, 300, 0, 0, 12);
 
     draw(builder, [[100, 300], [490, 300]], [orb], walls); // canceled
-    draw(builder, [[100, 100], [110, 100]], [], walls); // too short
+    draw(builder, [[100, 100], [110, 100]], [], walls); // too short: discarded
     draw(builder, [[100, 400], [490, 400]], [], walls); // created, but not added by the builder
 
     expect(JSON.stringify(walls)).toBe(snapshot);

@@ -26,6 +26,15 @@ This document records project-level technical decisions only.
   - Orb–orb collisions are elastic along the contact normal, with mass ∝ radius².
     Afterwards each orb keeps its own speed, so collisions change direction but
     never speed up or slow down an orb.
+  - A side effect of keeping speeds: two touching orbs moving almost the same
+    way converged to identical velocities and stayed locked together, with
+    rounding errors reporting a bounce on every sub-step (heard as static).
+    Since 2026-11-30, a bounce that leaves two orbs less than 12° apart turns
+    both symmetrically away from each other to exactly 12°
+    (`MIN_DIVERGENCE_RADIANS`, REQUIREMENTS §3.2). A push along the contact
+    normal would not work: the twins are mostly one behind the other, and
+    restoring each orb's speed would undo it. The sound side is handled
+    separately by `KickGate` (REQUIREMENTS §5.5).
   - Captured or stopped orbs are ignored.
   - Simulation runs at a fixed 120 steps per second. Frames longer than 0.25 s
     are cut to 0.25 s.
@@ -56,7 +65,9 @@ This document records project-level technical decisions only.
   - Samples closer than 2 units to the previous one are dropped to filter
     jitter. On release, the path is simplified with a 1-unit tolerance, then
     checked against `minDrawingLength`. A started drawing shorter than that is
-    rejected as too short.
+    discarded (`WallBuilder` returns a `discarded` outcome): no wall and no
+    failed attempt (REQUIREMENTS §3.3, D3; until 2026-11-30 it was rejected
+    as a foul).
   - `cancel()` exists for browser-initiated cancels (e.g. `pointercancel`).
     Whether it counts as a failed attempt is decided in Phase 7. The player
     cannot cancel a drawing manually (REQUIREMENTS D8).
@@ -130,9 +141,9 @@ This document records project-level technical decisions only.
     pointer input, and returns events (`wallCreated` with its capture report,
     `attemptFailed`, `levelComplete` with the bonus, `gameOver` for a defeat)
     for rendering and feedback.
-  - Failed attempts follow D3 literally: too-short strokes (including a tap
-    inside the arena), drawings that touch an orb, and browser input cancels
-    all count. A press outside the arena starts nothing and costs nothing.
+  - Failed attempts follow D3: drawings that touch an orb and browser input
+    cancels of a started drawing count. Too-short drawings are discarded and
+    do not count, and neither do clicks or taps. A press outside the arena starts nothing and costs nothing.
   - Physics, the drawing-contact check and the clock run in the same fixed
     steps. When a level is cleared or the game is lost, everything freezes and
     input is ignored until `nextLevel()` or restart.
@@ -151,8 +162,9 @@ This document records project-level technical decisions only.
     (`src/game/scoring.ts`). The bonus is added in `recordCaptures` when the
     last orb of a level is captured, using the level's time and unused fouls.
 - **Levels** (`src/game/levels.ts`): `levelDefinition(level)` reads the D10
-  table for levels 1–10, then adds one orb per level; the limits (16 orbs,
-  300 units/s, 8% area) are applied to every level. `levelConfig(level, base)`
+  table for levels 1–10, then adds one orb and takes 0.25 percentage points
+  off the capture area per level; the limits (16 orbs, 300 units/s, 3% area)
+  are applied to every level. `levelConfig(level, base)`
   puts the level's four values on top of the base config and validates the
   result. 16 orbs of radius 12 always fit (checked with 200 seeds).
 - **Rendering and UI** (`src/render/`, `src/ui/`, `src/scenes/GameScene.ts`):
@@ -162,6 +174,14 @@ This document records project-level technical decisions only.
     the drawing preview and the failure flash.
   - Failed drawings flash red for 0.6 s along the path the player drew
     (REQUIREMENTS §3.7).
+  - Stadium (REQUIREMENTS §5.4): `computeLayout` keeps a 24 CSS-pixel band
+    around the arena when the viewport's smaller side is at least 480 px,
+    after choosing the HUD placement without it. `StadiumRenderer` draws it in
+    canvas pixels beneath the world: the outer grass, then each LED board as
+    a TileSprite over a tape texture (painted once per layout and content)
+    with a dot-grid TileSprite on top, then the board edges and corner flags.
+    `AdBoards` (pure, time-driven) decides what the boards show. The field's
+    stripes are drawn once; the grass grain is a tiling TileSprite over them.
   - The HUD shows the fouls (failed attempts against the limit) in addition
     to the §5.2 fields, so the player can see how close defeat is. The LEVEL
     card is first.
@@ -245,7 +265,7 @@ This document records project-level technical decisions only.
   - Two workers and a 60 s timeout. With more workers, software-rendered WebGL
     starves the CPU and tests time out.
 - **Gameplay defaults** (`DEFAULT_GAMEPLAY_CONFIG` in `src/config/gameConfig.ts`):
-  7 orbs, radius 12, speed 250 units per second, maximum capture area 15%,
+  7 orbs, radius 12, speed 250 units per second, maximum capture area 7.5%,
   minimum drawing length 40, and 3 failed attempts allowed. The capture area,
   orb count and speed are set by REQUIREMENTS §4; the others are provisional
   balancing values. All of them can be changed in that one place.

@@ -215,7 +215,8 @@ export class GameWorld {
   }
 
   private handle(outcome: WallBuildOutcome | undefined, events: GameEvent[]): void {
-    if (outcome === undefined) return;
+    // A click or tap is no drawing; a drawing released too short is just removed (§3.3, D3).
+    if (outcome === undefined || outcome.kind === 'discarded') return;
 
     if (outcome.kind === 'wallCreated') {
       this.wallList = [...this.wallList, outcome.wall];

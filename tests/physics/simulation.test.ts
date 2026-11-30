@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Segment } from '../../src/geometry/segment';
 import { isPhysicallyActive } from '../../src/physics/orb';
 import {
+  MIN_DIVERGENCE_RADIANS,
   resolveArenaBounds,
   resolveOrbCollisions,
   resolveWallCollision,
@@ -261,6 +262,67 @@ describe('orb–orb collisions', () => {
     resolveOrbCollisions([a, b]);
     expect(Math.hypot(b.position.x - a.position.x, b.position.y - a.position.y)).toBeCloseTo(20, 9);
     expect(Number.isFinite(a.velocity.x) && Number.isFinite(b.velocity.x)).toBe(true);
+  });
+
+  describe('never leaves two orbs heading almost the same way (§3.2)', () => {
+    const angleBetween = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      Math.acos(Math.min(1, (a.x * b.x + a.y * b.y) / (Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y))));
+
+    it('uses 12 degrees', () => {
+      expect(MIN_DIVERGENCE_RADIANS).toBeCloseTo((12 * Math.PI) / 180, 12);
+    });
+
+    it('turns touching twins (one behind the other, nearly the same velocity) apart to exactly 12°', () => {
+      // From a real game: touching, rear one a hair faster towards the front one.
+      const a = makeOrb(517.4, 68.1, 266.8, 137.1, 12);
+      const b = makeOrb(540.9, 73.0, 266.6, 137.2, 12);
+      b.position = { x: a.position.x + 23.4, y: a.position.y + 4.8 }; // 23.89 apart: slight overlap
+      const speeds = [speedOf(a), speedOf(b)];
+      expect(resolveOrbCollisions([a, b])).toHaveLength(1);
+      expect(angleBetween(a.velocity, b.velocity)).toBeCloseTo(MIN_DIVERGENCE_RADIANS, 9);
+      expect(speedOf(a)).toBeCloseTo(speeds[0] ?? 0, 9);
+      expect(speedOf(b)).toBeCloseTo(speeds[1] ?? 0, 9);
+    });
+
+    it('turns each orb to its own side, so they drift apart and stop bouncing', () => {
+      // Side by side, both heading right, the lower one drifting up into the upper one.
+      const top = makeOrb(100, 50, 250, 0, 12);
+      const bottom = makeOrb(100, 73.9, 250, -2, 12);
+      const env: PhysicsEnvironment = { arena: { width: 2000, height: 2000 }, walls: [] };
+      top.position = { x: 100, y: 1000 };
+      bottom.position = { x: 100, y: 1023.9 };
+      let bounces = 0;
+      for (let i = 0; i < 60; i++) bounces += stepPhysics([top, bottom], env, 1 / 60).length;
+      expect(bounces).toBe(1);
+      expect(top.velocity.y).toBeLessThan(0); // upper one turned up
+      expect(bottom.velocity.y).toBeGreaterThan(0); // lower one turned down
+      // About 2 × 250 × sin 6° ≈ 52 units/s apart: well clear after one second.
+      const distance = Math.hypot(bottom.position.x - top.position.x, bottom.position.y - top.position.y);
+      expect(distance).toBeGreaterThan(24 + 40);
+    });
+
+    it('leaves collisions that end at least 12° apart unchanged', () => {
+      // Head-on: they swap directions exactly, as before.
+      const a = makeOrb(50, 50, 10, 0);
+      const b = makeOrb(68, 50, -10, 0);
+      resolveOrbCollisions([a, b]);
+      expect(a.velocity.x).toBeCloseTo(-10, 9);
+      expect(a.velocity.y).toBeCloseTo(0, 9);
+      expect(b.velocity.x).toBeCloseTo(10, 9);
+      expect(b.velocity.y).toBeCloseTo(0, 9);
+    });
+
+    it('does not turn orbs that are not bouncing (already separating)', () => {
+      const a = makeOrb(50, 50, 10, 0);
+      const b = makeOrb(60, 50, 10, 0.1);
+      b.position = { x: 69, y: 50 };
+      // Overlapping, same way, but b is ahead and moving away: no bounce, no turn.
+      a.velocity = { x: 10, y: 0 };
+      b.velocity = { x: 10.5, y: 0 };
+      expect(resolveOrbCollisions([a, b])).toEqual([]);
+      expect(a.velocity).toEqual({ x: 10, y: 0 });
+      expect(b.velocity).toEqual({ x: 10.5, y: 0 });
+    });
   });
 
   it('collides orbs during a physics step', () => {

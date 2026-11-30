@@ -11,6 +11,16 @@ export const THEME = {
   fieldMarking: 0xffffff,
   fieldMarkingAlpha: 0.22,
   fieldMarkingWidth: 1.5,
+  /** Stadium around the field (REQUIREMENTS §5.4): outer grass, darker than the field's stripes. */
+  apronLight: 0x2f6f32,
+  apronDark: 0x29612c,
+  /** LED boards: dark backing and edges, and the opacity of the dot grid over them. */
+  boardBacking: 0x05070d,
+  boardEdge: 0x05070d,
+  ledGridAlpha: 0.3,
+  /** Corner flags. */
+  cornerFlag: 0xff8c1a,
+  cornerFlagPole: 0xf4f6f2,
   arenaBorder: 0x3a4a6b,
   arenaBorderWidth: 2,
   /**

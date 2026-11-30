@@ -13,6 +13,7 @@ import { dashSegments, slicePath } from './dashedPath';
 import { previewDanger } from './drawingHints';
 import type { FailurePiece } from './failureFlash';
 import { netCords } from './goalNet';
+import { ensureGrassTexture } from './grassTexture';
 import { projectBallPatches, soccerBallSphere, type SpherePatch } from './soccerBall';
 import { BALL_LEATHER_RADIUS_RATIO, ensureBallShadingTexture } from './soccerBallTexture';
 import { fieldMarkings, fieldStripes, type FieldMarking, type FieldStripe } from './soccerField';
@@ -33,6 +34,8 @@ export interface WorldView {
   readonly failurePieces: readonly FailurePiece[];
   /** How much of each wall is painted, 0..1; new walls are painted from start to end. */
   readonly wallPaint: (wall: Wall) => number;
+  /** A captured region's moving net cords, or `undefined` when its net is at rest. */
+  readonly netMotion: (region: Region) => readonly (readonly Vec2[])[] | undefined;
   /** Animation clock in seconds: drives the marching dashes and pulses, never the game. */
   readonly time: number;
 }
@@ -42,9 +45,11 @@ export interface WorldView {
  * soccer balls, the chalk-line drawing preview with its snap and danger
  * hints, and the failed line breaking apart (REQUIREMENTS §5.4, §8.5).
  *
- * Three layers, bottom to top, all positioned and scaled by the arena transform
- * so everything is drawn in arena coordinates:
- * 1. field, captured-region backdrops and chalk-line walls (Graphics);
+ * Layers, bottom to top, all positioned and scaled by the arena transform so
+ * everything is drawn in arena coordinates:
+ * 0. the field's mowing stripes (Graphics, drawn once), then the grass grain
+ *    over them (TileSprite);
+ * 1. field markings, captured-region backdrops and chalk-line walls (Graphics);
  * 2. balls (Container): motion-blur trails beneath all balls, then each
  *    ball's leather and rolling patches (Graphics), then one fixed shading
  *    image per ball, so the light does not turn as the ball rolls;
@@ -58,6 +63,9 @@ export interface WorldView {
  */
 export class WorldRenderer {
   private readonly scene: Phaser.Scene;
+  /** The field's stripes: static, so drawn once. */
+  private readonly field: Phaser.GameObjects.Graphics;
+  private readonly grass: Phaser.GameObjects.TileSprite;
   private readonly background: Phaser.GameObjects.Graphics;
   private readonly ballLayer: Phaser.GameObjects.Container;
   private readonly foreground: Phaser.GameObjects.Graphics;
@@ -88,6 +96,8 @@ export class WorldRenderer {
     this.stripes = fieldStripes(arena);
     this.markings = fieldMarkings(arena);
     this.shadingTexture = ensureBallShadingTexture(scene);
+    this.field = scene.add.graphics();
+    this.grass = scene.add.tileSprite(0, 0, arena.width, arena.height, ensureGrassTexture(scene)).setOrigin(0, 0);
     this.background = scene.add.graphics();
     this.ballLayer = scene.add.container();
     this.trailGraphics = scene.add.graphics();
@@ -95,11 +105,12 @@ export class WorldRenderer {
     this.ballLayer.add([this.trailGraphics, this.ballGraphics]);
     this.foreground = scene.add.graphics();
     this.setTransform(transform, pixelRatio);
+    this.drawStripes();
   }
 
   /** Re-applies the arena placement after a resize (REQUIREMENTS §5.1). */
   setTransform(transform: ArenaTransform, pixelRatio: number): void {
-    for (const layer of [this.background, this.ballLayer, this.foreground]) {
+    for (const layer of [this.field, this.grass, this.background, this.ballLayer, this.foreground]) {
       layer.setPosition(transform.offsetX, transform.offsetY).setScale(transform.scale);
     }
     this.unitsPerCssPixel = pixelRatio / transform.scale;
@@ -112,7 +123,7 @@ export class WorldRenderer {
   draw(view: WorldView): void {
     const g = this.background;
     g.clear();
-    this.drawField();
+    this.drawMarkings();
     this.drawCapturedRegions(view.capturedRegions);
 
     this.advanceAnimation(view);
@@ -122,7 +133,7 @@ export class WorldRenderer {
 
     const f = this.foreground;
     f.clear();
-    this.drawNets(view.capturedRegions);
+    this.drawNets(view.capturedRegions, view.netMotion);
     this.drawPreview(view.previewPath, view.snapHints);
 
     for (const piece of view.failurePieces) {
@@ -232,14 +243,19 @@ export class WorldRenderer {
     }
   }
 
-  /** Green mowing stripes plus faint pitch markings (REQUIREMENTS §5.4). */
-  private drawField(): void {
-    const g = this.background;
+  /** Green mowing stripes (REQUIREMENTS §5.4), drawn once beneath the grass grain. */
+  private drawStripes(): void {
+    const g = this.field;
+    g.clear();
     for (const stripe of this.stripes) {
       g.fillStyle(stripeColor(stripe), 1);
       g.fillRect(stripe.x, 0, stripe.width, this.arena.height);
     }
+  }
 
+  /** Faint pitch markings over the grass (REQUIREMENTS §5.4). */
+  private drawMarkings(): void {
+    const g = this.background;
     g.lineStyle(this.width(THEME.fieldMarkingWidth), THEME.fieldMarking, THEME.fieldMarkingAlpha);
     g.fillStyle(THEME.fieldMarking, THEME.fieldMarkingAlpha);
     for (const marking of this.markings) {
@@ -278,12 +294,21 @@ export class WorldRenderer {
     }
   }
 
-  /** Goal-net cords over captured regions, above the balls so they look trapped (REQUIREMENTS §5.4). */
-  private drawNets(regions: readonly Region[]): void {
+  /**
+   * Goal-net cords over captured regions, above the balls so they look trapped
+   * (REQUIREMENTS §5.4). A net that is moving after its capture is drawn as
+   * bent cords; a net at rest as straight ones.
+   */
+  private drawNets(regions: readonly Region[], motion: WorldView['netMotion']): void {
     if (regions.length === 0) return;
     const f = this.foreground;
     f.lineStyle(this.width(THEME.netCordWidth), THEME.netCord, THEME.netCordAlpha);
     for (const region of regions) {
+      const moving = motion(region);
+      if (moving !== undefined) {
+        for (const strand of moving) strokePath(f, strand);
+        continue;
+      }
       let cords = this.netCache.get(region);
       if (cords === undefined) {
         cords = netCords(region);
@@ -293,7 +318,7 @@ export class WorldRenderer {
     }
   }
 
-  /** Repaints a polygon with the field stripes it covers (markings are not repainted). */
+  /** Repaints a polygon with the field stripes it covers (markings and grass grain are not repainted). */
   private fillWithStripes(polygon: Polygon): void {
     const g = this.background;
     for (const stripe of this.stripes) {

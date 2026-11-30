@@ -19,29 +19,33 @@ type LevelValues = Omit<LevelDefinition, 'level'>;
 
 /** Levels 1–10 (REQUIREMENTS D10). Index 0 is level 1. */
 export const LEVEL_TABLE: readonly LevelValues[] = Object.freeze([
-  { orbCount: 3, orbSpeed: 220, maxCaptureAreaRatio: 0.15, maxFailedAttempts: 4 },
-  { orbCount: 4, orbSpeed: 230, maxCaptureAreaRatio: 0.15, maxFailedAttempts: 4 },
-  { orbCount: 5, orbSpeed: 240, maxCaptureAreaRatio: 0.14, maxFailedAttempts: 3 },
-  { orbCount: 6, orbSpeed: 250, maxCaptureAreaRatio: 0.13, maxFailedAttempts: 3 },
-  { orbCount: 7, orbSpeed: 250, maxCaptureAreaRatio: 0.12, maxFailedAttempts: 3 },
-  { orbCount: 8, orbSpeed: 260, maxCaptureAreaRatio: 0.11, maxFailedAttempts: 3 },
-  { orbCount: 9, orbSpeed: 270, maxCaptureAreaRatio: 0.1, maxFailedAttempts: 3 },
-  { orbCount: 10, orbSpeed: 280, maxCaptureAreaRatio: 0.1, maxFailedAttempts: 2 },
-  { orbCount: 11, orbSpeed: 290, maxCaptureAreaRatio: 0.09, maxFailedAttempts: 2 },
-  { orbCount: 12, orbSpeed: 300, maxCaptureAreaRatio: 0.08, maxFailedAttempts: 2 },
+  { orbCount: 3, orbSpeed: 220, maxCaptureAreaRatio: 0.075, maxFailedAttempts: 4 },
+  { orbCount: 4, orbSpeed: 230, maxCaptureAreaRatio: 0.075, maxFailedAttempts: 4 },
+  { orbCount: 5, orbSpeed: 240, maxCaptureAreaRatio: 0.07, maxFailedAttempts: 3 },
+  { orbCount: 6, orbSpeed: 250, maxCaptureAreaRatio: 0.065, maxFailedAttempts: 3 },
+  { orbCount: 7, orbSpeed: 250, maxCaptureAreaRatio: 0.06, maxFailedAttempts: 3 },
+  { orbCount: 8, orbSpeed: 260, maxCaptureAreaRatio: 0.055, maxFailedAttempts: 3 },
+  { orbCount: 9, orbSpeed: 270, maxCaptureAreaRatio: 0.05, maxFailedAttempts: 3 },
+  { orbCount: 10, orbSpeed: 280, maxCaptureAreaRatio: 0.05, maxFailedAttempts: 2 },
+  { orbCount: 11, orbSpeed: 290, maxCaptureAreaRatio: 0.045, maxFailedAttempts: 2 },
+  { orbCount: 12, orbSpeed: 300, maxCaptureAreaRatio: 0.04, maxFailedAttempts: 2 },
 ]);
 
 /** Hardest values any level reaches (REQUIREMENTS D10). */
 export const LEVEL_LIMITS = Object.freeze({
   maxOrbCount: 16,
   maxOrbSpeed: 300,
-  minCaptureAreaRatio: 0.08,
+  minCaptureAreaRatio: 0.03,
 });
 
+/** After the table, the maximum capture area shrinks by this much per level (0.25 percentage points). */
+export const CAPTURE_AREA_STEP_AFTER_TABLE = 0.0025;
+
 /**
- * Values for `level`: the table for levels 1–10; after that one more orb per
- * level up to `LEVEL_LIMITS.maxOrbCount`, with the other values of the last
- * table level. Throws a `RangeError` for anything but an integer ≥ 1.
+ * Values for `level`: the table for levels 1–10; after that one more orb and
+ * a maximum capture area `CAPTURE_AREA_STEP_AFTER_TABLE` smaller per level,
+ * up to the `LEVEL_LIMITS`, with the other values of the last table level.
+ * Throws a `RangeError` for anything but an integer ≥ 1.
  */
 export function levelDefinition(level: number): LevelDefinition {
   if (!Number.isInteger(level) || level < FIRST_LEVEL) {
@@ -62,7 +66,14 @@ function extrapolate(tableIndex: number): LevelValues {
   const lastIndex = LEVEL_TABLE.length - 1;
   const last = LEVEL_TABLE[lastIndex];
   if (last === undefined) throw new Error('LEVEL_TABLE is empty');
-  return { ...last, orbCount: last.orbCount + (tableIndex - lastIndex) };
+  const levelsPast = tableIndex - lastIndex;
+  // Rounded so the ratios are exact (0.0375, not 0.037500000000000006).
+  const maxCaptureAreaRatio = roundRatio(last.maxCaptureAreaRatio - CAPTURE_AREA_STEP_AFTER_TABLE * levelsPast);
+  return { ...last, orbCount: last.orbCount + levelsPast, maxCaptureAreaRatio };
+}
+
+function roundRatio(ratio: number): number {
+  return Math.round(ratio * 1e6) / 1e6;
 }
 
 /**

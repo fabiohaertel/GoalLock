@@ -70,7 +70,32 @@ async function tapArena(page: Page): Promise<void> {
   await page.mouse.click(point.x, point.y);
 }
 
-/** Starts a drawing and releases it after 20 units: too short, so it counts as a foul (D3). */
+/**
+ * Draws along an active ball's direction of travel, from behind it to well ahead of it,
+ * so the ball stays on the path whatever the input delay: the ball touches the drawing,
+ * which cancels it, a foul (REQUIREMENTS §3.7, D2, D3).
+ */
+async function foulStroke(page: Page): Promise<void> {
+  const [from, to] = await page.evaluate(() => {
+    const orb = window.__goalLock?.world.orbs.find((o) => o.capture === 'active');
+    if (orb === undefined) throw new Error('no active orb');
+    const speed = Math.hypot(orb.velocity.x, orb.velocity.y);
+    const dir = speed > 0 ? { x: orb.velocity.x / speed, y: orb.velocity.y / speed } : { x: 1, y: 0 };
+    const clamp = (x: number, y: number) => ({ x: Math.min(Math.max(x, 5), 995), y: Math.min(Math.max(y, 5), 620) });
+    return [
+      clamp(orb.position.x - dir.x * 30, orb.position.y - dir.y * 30),
+      clamp(orb.position.x + dir.x * 150, orb.position.y + dir.y * 150),
+    ];
+  });
+  const start = await arenaToPage(page, from.x, from.y);
+  const end = await arenaToPage(page, to.x, to.y);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 6 });
+  await page.mouse.up();
+}
+
+/** Starts a drawing and releases it after 20 units: too short, so it is discarded, not a foul (§3.3). */
 async function shortStroke(page: Page): Promise<void> {
   const start = await arenaToPage(page, 40, 40);
   const end = await arenaToPage(page, 60, 40);
@@ -147,8 +172,22 @@ test('the HUD uses the bundled Orbitron font, and the title fits next to the car
 
 test('a failed drawing is counted in the HUD', async ({ page }) => {
   await open(page, '?seed=3');
-  await shortStroke(page);
+  await foulStroke(page);
   await expect.poll(async () => (await snapshot(page)).hud.fouls).toBe('Fouls: 1 / 4');
+});
+
+test('a drawing released too short just disappears: no wall, no foul, no whistle', async ({ page }) => {
+  // No fouls allowed: a foul would end the game at once.
+  await open(page, '?maxFouls=0&seed=3');
+  await shortStroke(page);
+  await shortStroke(page);
+  const after = await snapshot(page);
+  expect(after.status).toBe('playing');
+  expect(after.hud.fouls).toBe('Fouls: 0 / 0');
+  expect(after.walls).toBe(0);
+  expect(await page.evaluate(() => window.__goalLock?.world.previewPath.length)).toBe(0);
+  expect(await page.evaluate(() => window.__goalLock?.scene.foulWhistlesPlayed)).toBe(0);
+  expect(await page.evaluate(() => window.__goalLock?.scene.boardMessage)).toBe('sponsors');
 });
 
 test('clicking the arena without drawing is not a foul', async ({ page }) => {
@@ -163,8 +202,8 @@ test('clicking the arena without drawing is not a foul', async ({ page }) => {
 
 test('exceeding the failure limit shows the defeat screen, and restart restores the game', async ({ page }) => {
   await open(page, '?maxFouls=1&seed=3');
-  await shortStroke(page);
-  await shortStroke(page);
+  await foulStroke(page);
+  await foulStroke(page);
 
   await expect.poll(async () => (await snapshot(page)).overlay).toEqual({ visible: true, title: 'DEFEAT' });
   expect((await snapshot(page)).status).toBe('defeat');
@@ -200,8 +239,11 @@ test('capturing every orb shows the level-cleared screen, and "Next level" start
   expect(await page.evaluate(() => window.__goalLock?.scene.ballVisuals[0]?.trailGhosts)).toBe(0);
   // The capture that cleared the level played the goal sound once, and nothing else (REQUIREMENTS §5.5).
   expect(await page.evaluate(() => window.__goalLock?.scene.goalSoundsPlayed)).toBe(1);
+  // The LED boards show "LEVEL 1 CLEAR" (it outranks "GOAL!") until the next level starts (REQUIREMENTS §5.4).
+  expect(await page.evaluate(() => window.__goalLock?.scene.boardMessage)).toBe('level');
 
   await clickButton(page, 'nextLevel');
+  expect(await page.evaluate(() => window.__goalLock?.scene.boardMessage)).toBe('sponsors');
   const next = await snapshot(page);
   expect(next.status).toBe('playing');
   expect(next.overlay.visible).toBe(false);
@@ -226,7 +268,7 @@ test('a defeat on level 2 shows the level reached, and "Play again" returns to l
   const score = (await snapshot(page)).score;
   expect(score).toBeGreaterThan(0);
 
-  await shortStroke(page);
+  await foulStroke(page);
   await expect.poll(async () => (await snapshot(page)).overlay).toEqual({ visible: true, title: 'DEFEAT' });
   const lost = await snapshot(page);
   expect(lost.status).toBe('defeat');
@@ -272,6 +314,12 @@ test('Capture an orb → the captured region looks like a goal net with the ball
   expect((await snapshot(page)).status).toBe('playing');
   // A capture that does not win the game still plays the goal sound once (REQUIREMENTS §5.5).
   expect(await page.evaluate(() => window.__goalLock?.scene.goalSoundsPlayed)).toBe(1);
+  // The net briefly moves like a net hit by the ball (0.8 s), and every LED board flashes "GOAL!"
+  // (1.5 s); then both settle (REQUIREMENTS §5.4).
+  expect(await page.evaluate(() => window.__goalLock?.scene.movingNets)).toBe(1);
+  expect(await page.evaluate(() => window.__goalLock?.scene.boardMessage)).toBe('goal');
+  await expect.poll(() => page.evaluate(() => window.__goalLock?.scene.movingNets), { timeout: 3000 }).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__goalLock?.scene.boardMessage), { timeout: 4000 }).toBe('sponsors');
 
   // Sample a row of canvas pixels across the captured region, below the ball.
   const pixels = await page.evaluate(
@@ -416,14 +464,57 @@ test('every foul plays one referee whistle, starting with the very first interac
   const whistles = () => page.evaluate(() => window.__goalLock?.scene.foulWhistlesPlayed ?? 0);
   expect(await whistles()).toBe(0);
 
-  // The very first interaction on the page is itself a foul (a too-short drawing).
-  await shortStroke(page);
-  expect((await snapshot(page)).hud.fouls).toBe('Fouls: 1 / 4');
+  // The very first interaction on the page is itself a foul (a drawing touching a ball).
+  await foulStroke(page);
+  await expect.poll(async () => (await snapshot(page)).hud.fouls).toBe('Fouls: 1 / 4');
   expect(await whistles()).toBe(1);
+  // Every LED board shows "FOUL" (REQUIREMENTS §5.4).
+  expect(await page.evaluate(() => window.__goalLock?.scene.boardMessage)).toBe('foul');
 
-  await shortStroke(page);
-  expect((await snapshot(page)).hud.fouls).toBe('Fouls: 2 / 4');
+  await foulStroke(page);
+  await expect.poll(async () => (await snapshot(page)).hud.fouls).toBe('Fouls: 2 / 4');
   expect(await whistles()).toBe(2);
   // A foul is not a capture: no goal sound.
   expect(await page.evaluate(() => window.__goalLock?.scene.goalSoundsPlayed)).toBe(0);
+});
+
+test('on a desktop the field sits in a stadium: outer grass, LED boards and corner flags', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, '?orbs=1&speed=1&seed=7');
+  expect(await page.evaluate(() => window.__goalLock?.scene.stadiumShown)).toBe(true);
+
+  const samples = await page.evaluate(async () => {
+    const hook = window.__goalLock;
+    if (hook === undefined) throw new Error('test hook missing');
+    const scene = hook.scene;
+    const stadium = scene.currentLayout.stadium;
+    if (stadium === null) throw new Error('no stadium');
+    const pixel = (x: number, y: number) =>
+      new Promise<[number, number, number]>((resolve) => {
+        scene.game.renderer.snapshotPixel(Math.round(x), Math.round(y), (color) => {
+          const c = color as Phaser.Display.Color;
+          resolve([c.red, c.green, c.blue]);
+        });
+      });
+    // Along the middle of the top board, and the outer grass halfway along the top edge.
+    const top = stadium.boards.top;
+    const board: [number, number, number][] = [];
+    for (let x = top.x + 4; x < top.x + top.width - 4; x += 6) board.push(await pixel(x, top.y + top.height / 2));
+    const apron = await pixel(
+      stadium.apron.x + stadium.apron.width / 2,
+      stadium.apron.y + stadium.apronWidth / 2,
+    );
+    return { board, apron };
+  });
+
+  // The board shows colorful sponsor panels, not the page background or grass.
+  const distinct = new Set(samples.board.map(([r, g, b]) => `${String(r >> 5)},${String(g >> 5)},${String(b >> 5)}`));
+  expect(distinct.size).toBeGreaterThanOrEqual(4);
+  expect(samples.board.some(([r, g, b]) => r + g + b > 500)).toBe(true);
+  // The outer grass is green and darker than the field's stripes (channel sums 233 and above).
+  const [r, g, b] = samples.apron;
+  expect(g).toBeGreaterThan(r);
+  expect(g).toBeGreaterThan(b);
+  expect(r + g + b).toBeLessThan(233);
+  expect(r + g + b).toBeGreaterThan(120);
 });

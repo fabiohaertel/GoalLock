@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { GOAL_SOUND_VOLUME, synthesizeGoal } from '../audio/goalSound';
 import { COLLISION_SOUND_VOLUME, synthesizeKick } from '../audio/kickSound';
+import { KickGate } from '../audio/kickGate';
 import { soundCuesFor } from '../audio/soundCues';
 import { SoundEffect } from '../audio/soundEffect';
 import { FOUL_WHISTLE_VOLUME, synthesizeWhistle } from '../audio/whistleSound';
@@ -8,7 +9,10 @@ import type { PointerInput } from '../drawing/drawingSession';
 import type { Vec2 } from '../geometry/vector';
 import { screenToArena } from '../layout/arenaTransform';
 import type { ScreenLayout } from '../layout/screenLayout';
+import { AdBoards, type BoardMessage } from '../render/adBoards';
 import { FailureFlash } from '../render/failureFlash';
+import { NetRipple } from '../render/netRipple';
+import { StadiumRenderer } from '../render/stadiumRenderer';
 import { WallPaint } from '../render/wallPaint';
 import { WorldRenderer } from '../render/worldRenderer';
 import { GameOverOverlay } from '../ui/gameOverOverlay';
@@ -28,9 +32,14 @@ export class GameScene extends Phaser.Scene {
   private layout: ScreenLayout;
   private readonly flash = new FailureFlash();
   private readonly wallPaint = new WallPaint();
+  private readonly netRipple = new NetRipple();
+  private readonly adBoards = new AdBoards();
+  /** Silences repeated bounces of the same two orbs (REQUIREMENTS §5.5). */
+  private readonly kickGate = new KickGate();
   /** Animation clock in seconds, for the drawing's marching dashes and pulses (purely visual). */
   private animationTime = 0;
   private created = false;
+  private stadiumRenderer!: StadiumRenderer;
   private worldRenderer!: WorldRenderer;
   private hud!: Hud;
   private overlay!: GameOverOverlay;
@@ -58,6 +67,7 @@ export class GameScene extends Phaser.Scene {
     this.layout = layout;
     if (!this.created) return;
     this.cameras.main.setSize(layout.canvasWidth, layout.canvasHeight);
+    this.stadiumRenderer.applyLayout(layout);
     this.worldRenderer.setTransform(layout.arena, layout.pixelRatio);
     this.hud.applyLayout(layout.hud, layout.pixelRatio);
     this.overlay.applyLayout(layout.arenaRect, layout.pixelRatio);
@@ -66,6 +76,8 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     const { arena, hud, arenaRect, pixelRatio } = this.layout;
+    // Created first, so the stadium sits beneath the field.
+    this.stadiumRenderer = new StadiumRenderer(this, this.layout);
     this.worldRenderer = new WorldRenderer(this, this.world.arena, arena, pixelRatio);
     this.collisionSound = new SoundEffect(this, {
       key: 'collision-kick',
@@ -125,6 +137,8 @@ export class GameScene extends Phaser.Scene {
     this.forward(() => this.world.update(seconds));
     this.flash.tick(seconds);
     this.wallPaint.tick(seconds);
+    this.netRipple.tick(seconds);
+    this.adBoards.tick(seconds);
     if (seconds > 0) this.animationTime += seconds;
     this.redraw();
   }
@@ -150,6 +164,21 @@ export class GameScene extends Phaser.Scene {
       orientation: [...motion.orientation(orb)],
       trailGhosts: motion.trail(orb).length,
     }));
+  }
+
+  /** What the stadium's LED boards show, for tests. */
+  get boardMessage(): BoardMessage {
+    return this.adBoards.message;
+  }
+
+  /** Whether the stadium is shown in the current layout, for tests. */
+  get stadiumShown(): boolean {
+    return this.stadiumRenderer.visible;
+  }
+
+  /** Number of goal nets currently moving after their capture, for tests. */
+  get movingNets(): number {
+    return this.netRipple.active;
   }
 
   /** Number of goal sounds (captures) played so far, for tests. */
@@ -179,6 +208,9 @@ export class GameScene extends Phaser.Scene {
     this.world.restart();
     this.flash.clear();
     this.wallPaint.clear();
+    this.netRipple.clear();
+    this.adBoards.clear();
+    this.kickGate.clear();
     this.redraw();
   }
 
@@ -187,6 +219,9 @@ export class GameScene extends Phaser.Scene {
     if (!this.world.nextLevel()) return;
     this.flash.clear();
     this.wallPaint.clear();
+    this.netRipple.clear();
+    this.adBoards.clear();
+    this.kickGate.clear();
     this.redraw();
   }
 
@@ -194,8 +229,10 @@ export class GameScene extends Phaser.Scene {
    * Runs a world call and gives feedback for what it reports: the failed line
    * breaking apart and the referee's whistle for a foul (a failed drawing),
    * the paint running along a new wall, the kick sound for collisions, and the
-   * goal sound for a capture. Collisions
-   * reported by one call (one frame) share one sound (REQUIREMENTS §5.5).
+   * goal sound and the net moving for a capture, and the LED boards' "FOUL",
+   * "GOAL!" and "LEVEL N CLEAR" messages (REQUIREMENTS §5.4). Collisions
+   * reported by one call (one frame) share one sound, and repeated bounces of
+   * the same two orbs are silent (REQUIREMENTS §5.5).
    */
   private forward(call: () => GameEvent[]): void {
     const pathBefore = [...this.world.previewPath];
@@ -205,12 +242,25 @@ export class GameScene extends Phaser.Scene {
         this.flash.show(pathBefore.length >= 2 ? pathBefore : this.world.previewPath);
       } else if (event.kind === 'wallCreated') {
         this.wallPaint.start(event.wall);
+        for (const evaluation of event.capture.evaluations) {
+          if (evaluation.verdict !== 'captured') continue;
+          this.netRipple.start(evaluation.region, evaluation.orbs.map((orb) => orb.position));
+        }
       }
     }
     const cues = soundCuesFor(events);
     for (let i = 0; i < cues.whistles; i++) this.foulWhistle.play();
-    if (cues.kick) this.collisionSound.play();
+    if (cues.kick) {
+      const collisions = events.flatMap((event) => (event.kind === 'collision' ? [event.collision] : []));
+      if (this.kickGate.audible(collisions, this.animationTime).length > 0) this.collisionSound.play();
+    }
     if (cues.goal) this.goalSound.play();
+    // In priority order, so a capture that clears the level ends on "LEVEL N CLEAR".
+    if (cues.whistles > 0) this.adBoards.foul();
+    if (cues.goal) this.adBoards.goal();
+    for (const event of events) {
+      if (event.kind === 'levelComplete') this.adBoards.levelCleared(event.level);
+    }
   }
 
   private toInput(pointer: Phaser.Input.Pointer): PointerInput {
@@ -223,6 +273,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private redraw(): void {
+    this.stadiumRenderer.draw(this.adBoards, this.animationTime);
     this.worldRenderer.draw({
       orbs: this.world.orbs,
       walls: this.world.walls,
@@ -231,6 +282,7 @@ export class GameScene extends Phaser.Scene {
       snapHints: this.world.snapHints,
       failurePieces: this.flash.pieces,
       wallPaint: (wall) => this.wallPaint.progress(wall),
+      netMotion: (region) => this.netRipple.cords(region),
       time: this.animationTime,
     });
     this.hud.update(buildHudModel(this.world.progress, this.world.config), this.time.now);

@@ -42,6 +42,18 @@ export interface HudLayout {
   readonly cornerRadius: number;
 }
 
+/** The stadium around the arena (REQUIREMENTS §5.4): outer grass and four LED boards. */
+export interface StadiumLayout {
+  /** The arena plus the outer grass around it. */
+  readonly apron: Rect;
+  /** Width of the outer grass on each side. */
+  readonly apronWidth: number;
+  /** Thickness of each LED board. */
+  readonly boardThickness: number;
+  /** Boards along each side, outside the outer grass. Top and bottom span the corners. */
+  readonly boards: { readonly top: Rect; readonly bottom: Rect; readonly left: Rect; readonly right: Rect };
+}
+
 /** Full screen layout. All coordinates and sizes are in canvas pixels. */
 export interface ScreenLayout {
   readonly canvasWidth: number;
@@ -52,7 +64,18 @@ export interface ScreenLayout {
   readonly arena: ArenaTransform;
   /** The arena's rectangle on the canvas. */
   readonly arenaRect: Rect;
+  /** The stadium around the arena, or `null` where it is not shown (REQUIREMENTS §5.4). */
+  readonly stadium: StadiumLayout | null;
 }
+
+/** Outer grass between the arena and the LED boards, in CSS pixels (REQUIREMENTS §5.4). */
+export const STADIUM_APRON_WIDTH = 8;
+/** Thickness of the LED boards, in CSS pixels. */
+export const STADIUM_BOARD_THICKNESS = 16;
+/** The stadium takes this band on every side of the arena, in CSS pixels. */
+export const STADIUM_BAND = STADIUM_APRON_WIDTH + STADIUM_BOARD_THICKNESS;
+/** The stadium is shown only when the viewport's smaller side is at least this many CSS pixels. */
+export const STADIUM_MIN_VIEWPORT = 480;
 
 /** Smallest height of a button, in CSS pixels, so it is easy to tap (REQUIREMENTS §5.6, §7.3). */
 export const MIN_TOUCH_TARGET = 40;
@@ -91,15 +114,24 @@ const SINGLE_ROW_MIN_WIDTH =
  *   one bar when they fit. Otherwise a header holds the title and the button,
  *   and the cards wrap into rows below it.
  * - Everything fits inside the viewport, so there is no scrolling.
+ * - With enough room, a stadium band (outer grass and LED
+ *   boards) surrounds the arena (§5.4). The HUD placement is chosen as if
+ *   there were no stadium, so the stadium never moves the HUD.
  */
 export function computeLayout(viewport: Viewport, arena: ArenaDimensions): ScreenLayout {
-  const top = topLayout(viewport, arena);
-  if (viewport.height < SIDE_MIN_HEIGHT) return top;
-  const side = sideLayout(viewport, arena);
-  return side.arena.scale > top.arena.scale ? side : top;
+  const top = topLayout(viewport, arena, 0);
+  const useSide = viewport.height >= SIDE_MIN_HEIGHT && sideLayout(viewport, arena, 0).arena.scale > top.arena.scale;
+  const band = showsStadium(viewport) ? STADIUM_BAND : 0;
+  return useSide ? sideLayout(viewport, arena, band) : topLayout(viewport, arena, band);
 }
 
-function topLayout(viewport: Viewport, arena: ArenaDimensions): ScreenLayout {
+/** Whether the viewport has room for the stadium. */
+export function showsStadium(viewport: Viewport): boolean {
+  return Math.min(viewport.width, viewport.height) >= STADIUM_MIN_VIEWPORT;
+}
+
+/** `stadiumBand`: CSS pixels kept free on every side of the arena for the stadium (0 for none). */
+function topLayout(viewport: Viewport, arena: ArenaDimensions, stadiumBand: number): ScreenLayout {
   const r = viewport.pixelRatio;
   const width = viewport.width;
 
@@ -150,15 +182,15 @@ function topLayout(viewport: Viewport, arena: ArenaDimensions): ScreenLayout {
   };
 
   const area = {
-    x: PADDING,
-    y: hudHeight,
-    width: viewport.width - 2 * PADDING,
-    height: viewport.height - hudHeight - PADDING,
+    x: PADDING + stadiumBand,
+    y: hudHeight + stadiumBand,
+    width: viewport.width - 2 * PADDING - 2 * stadiumBand,
+    height: viewport.height - hudHeight - PADDING - 2 * stadiumBand,
   };
-  return assemble(viewport, arena, hud, area);
+  return assemble(viewport, arena, hud, area, stadiumBand > 0);
 }
 
-function sideLayout(viewport: Viewport, arena: ArenaDimensions): ScreenLayout {
+function sideLayout(viewport: Viewport, arena: ArenaDimensions, stadiumBand: number): ScreenLayout {
   const r = viewport.pixelRatio;
   const innerWidth = SIDE_WIDTH - 2 * PADDING;
   const cardsTop = PADDING + SIDE_TITLE_HEIGHT + GAP;
@@ -184,12 +216,12 @@ function sideLayout(viewport: Viewport, arena: ArenaDimensions): ScreenLayout {
   };
 
   const area = {
-    x: SIDE_WIDTH,
-    y: PADDING,
-    width: viewport.width - SIDE_WIDTH - PADDING,
-    height: viewport.height - 2 * PADDING,
+    x: SIDE_WIDTH + stadiumBand,
+    y: PADDING + stadiumBand,
+    width: viewport.width - SIDE_WIDTH - PADDING - 2 * stadiumBand,
+    height: viewport.height - 2 * PADDING - 2 * stadiumBand,
   };
-  return assemble(viewport, arena, hud, area);
+  return assemble(viewport, arena, hud, area, stadiumBand > 0);
 }
 
 /** `count` cards of up to `maxWidth`, evenly spaced and centered between `left` and `right`. */
@@ -211,7 +243,13 @@ function scaleRect(rect: Rect, r: number): Rect {
 }
 
 /** Centers the largest arena that fits in `area` (CSS pixels) and converts to canvas pixels. */
-function assemble(viewport: Viewport, arena: ArenaDimensions, hud: HudLayout, area: Rect): ScreenLayout {
+function assemble(
+  viewport: Viewport,
+  arena: ArenaDimensions,
+  hud: HudLayout,
+  area: Rect,
+  withStadium: boolean,
+): ScreenLayout {
   const r = viewport.pixelRatio;
   const cssScale = Math.max(0, Math.min(area.width / arena.width, area.height / arena.height));
   const width = arena.width * cssScale;
@@ -226,5 +264,29 @@ function assemble(viewport: Viewport, arena: ArenaDimensions, hud: HudLayout, ar
     hud,
     arena: { offsetX: x * r, offsetY: y * r, scale: cssScale * r },
     arenaRect: { x: x * r, y: y * r, width: width * r, height: height * r },
+    stadium: withStadium ? stadiumAround({ x, y, width, height }, r) : null,
+  };
+}
+
+/** Outer grass and boards around the arena rectangle (CSS pixels), in canvas pixels. */
+function stadiumAround(arenaRect: Rect, r: number): StadiumLayout {
+  const apron = {
+    x: arenaRect.x - STADIUM_APRON_WIDTH,
+    y: arenaRect.y - STADIUM_APRON_WIDTH,
+    width: arenaRect.width + 2 * STADIUM_APRON_WIDTH,
+    height: arenaRect.height + 2 * STADIUM_APRON_WIDTH,
+  };
+  const t = STADIUM_BOARD_THICKNESS;
+  const outerWidth = apron.width + 2 * t;
+  return {
+    apron: scaleRect(apron, r),
+    apronWidth: STADIUM_APRON_WIDTH * r,
+    boardThickness: t * r,
+    boards: {
+      top: scaleRect({ x: apron.x - t, y: apron.y - t, width: outerWidth, height: t }, r),
+      bottom: scaleRect({ x: apron.x - t, y: apron.y + apron.height, width: outerWidth, height: t }, r),
+      left: scaleRect({ x: apron.x - t, y: apron.y, width: t, height: apron.height }, r),
+      right: scaleRect({ x: apron.x + apron.width, y: apron.y, width: t, height: apron.height }, r),
+    },
   };
 }

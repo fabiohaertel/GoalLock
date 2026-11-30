@@ -43,6 +43,7 @@ Functional requirements:
 - Orbs bounce when colliding with arena boundaries.
 - Orbs collide with other active orbs.
 - Orb collisions must alter their movement directions and velocities according to the physics model.
+- Two orbs never leave a bounce off each other heading in almost the same direction. If their directions after the bounce differ by less than 12°, both are turned symmetrically away from each other (about the mean of the two directions, each orb to its own side) until they differ by exactly 12°; each keeps its speed. Without this, two touching orbs could lock together and travel side by side as "twins", bouncing off each other on every physics step (added 2026-11-30). Collisions that leave the orbs at least 12° apart are not affected.
 - Captured orbs must stop participating in movement and collision calculations.
 
 ### 3.3 Drawing System
@@ -53,6 +54,7 @@ Functional requirements:
 - Releasing the primary mouse button or ending the touch finishes the drawing attempt.
 - The player can draw horizontal, vertical, diagonal, and arbitrary free-form paths.
 - Drawings must have a configurable minimum length.
+- A drawing released shorter than the minimum length (measured on the path as it would become a wall, after simplification and snapping) is **discarded**: the line simply disappears. It creates no wall, is not rejected, shows no failure feedback, plays no whistle and is not a foul (D3). The length is checked first, so this applies even if the short path would also touch an orb. An active orb touching the path while it is being drawn still cancels it (D2), which is a foul whatever its length.
 - Drawing must be constrained to the arena boundaries.
 - The drawing system must provide immediate visual feedback.
 - The system must identify when a drawing creates an enclosed region.
@@ -64,7 +66,7 @@ Functional requirements:
 - Walls prevent active orbs from passing through them.
 - Walls can connect to existing walls or arena boundaries to create enclosed regions.
 - Walls must not be created through active orbs.
-- Invalid drawings must be rejected.
+- Invalid drawings must be rejected, except a drawing released too short, which is discarded instead (§3.3).
 - The system must validate a drawing before committing it to the arena.
 - Region closure rules: see D1 (§11.1).
 
@@ -105,7 +107,7 @@ Level cleared:
 Defeat:
 
 - The player exceeds the current level's number of failed drawing attempts (fouls) or available lives.
-- Every rejected or canceled drawing counts as a failed attempt, called a foul in the game. A click or tap that never started a drawing (§3.3) does not: see D3 (§11.1).
+- Every rejected or canceled drawing counts as a failed attempt, called a foul in the game. A click or tap that never started a drawing, and a drawing discarded because it was released too short (§3.3), do not: see D3 (§11.1).
 
 The game must provide:
 
@@ -126,13 +128,13 @@ The following values must be configurable:
 
 Initial balancing defaults:
 
-- Maximum capture area: 15% of total arena area.
+- Maximum capture area: 7.5% of total arena area (halved from 15% on 2026-11-30: regions of 15% were too easy to capture).
 - Initial number of orbs: 7.
 - Orb movement speed: 250 arena units per second (the arena is 1000 × 625 units, D6). Playtesting found 160 and 200 too slow and 320 too fast.
 
 Other values should be selected during prototype development and remain configurable.
 
-These values form the base configuration. With level progression (D10), each level sets its own number of orbs, orb speed, maximum capture area and maximum failed attempts from the level table; the orb radius and minimum drawing length come from the base configuration on every level. The level table in D10 holds the final balancing values (approved 2026-11-25).
+These values form the base configuration. With level progression (D10), each level sets its own number of orbs, orb speed, maximum capture area and maximum failed attempts from the level table; the orb radius and minimum drawing length come from the base configuration on every level. The level table in D10 holds the balancing values (approved 2026-11-25; maximum capture areas halved on 2026-11-30).
 
 ## 5. User Interface
 
@@ -147,7 +149,7 @@ These values form the base configuration. With level progression (D10), each lev
 - The game HUD must remain accessible without unnecessarily reducing the playable area.
 - The arena must maintain its rectangular proportions while adapting to different screen dimensions.
 - The game must not require horizontal scrolling.
-- The interface must prioritize the playable arena over decorative elements.
+- The interface must prioritize the playable arena over decorative elements. The only exception is the thin stadium surround (§5.4): at most 24 CSS pixels on each side of the arena, and only where there is room for it. Where it is not shown, the arena is exactly as large as without it.
 - Arena proportions and resizing behavior: see D6 (§11.1).
 
 ### 5.2 Game Elements
@@ -204,7 +206,15 @@ The arena is themed as a soccer field and the orbs as soccer balls. The theme is
   - a mesh of white net cords in a diamond pattern, clipped to the region's shape;
   - the net is drawn over the captured balls, so they appear caught behind it.
 - Inside a captured region, areas that are not captured, such as uncaptured islands, have no net and keep the field's stripes.
-- The net is purely visual. Only active orbs move, and they never enter a captured region, so the net never covers an active ball.
+- When a region is captured, its net briefly moves like a real goal net hit by the ball:
+  - the cords bulge outward from each captured ball and then swing back and forth, in a wave that spreads out from the ball and dies down (a damped ripple); with several captured balls, the ripples combine;
+  - the net is fixed at its frame: cords do not move at the region's boundary (its outline and holes) and move less the closer they are to it, so the net always stays inside its region;
+  - the movement is strongest near the ball, lasts 0.8 s and then the net is back at rest, exactly as it was before the movement;
+  - only the cords move: the backdrop and the captured balls stay still;
+  - nets captured earlier are not disturbed; each net moves only when its own region is captured;
+  - the animation is driven by elapsed time, not by the frame rate, and is the same every time for the same capture;
+  - restarting the game or starting the next level ends any net movement in progress.
+- The net and its movement are purely visual. Only active orbs move, and they never enter a captured region, so the net never covers an active ball.
 
 #### Drawing and walls
 
@@ -221,6 +231,25 @@ Drawings and walls look like chalk lines painted on the pitch by a line-marking 
 - **Failed drawing (foul):** the failed line turns red and, after a brief moment, breaks into short pieces (about 24 arena units each) that drift apart, spin, fall and fade out within 0.6 s (§3.7). The break-up is pseudo-random but reproducible.
 - Restarting the game or starting the next level ends any painting or break-up in progress.
 
+#### Stadium
+
+The field sits in a stadium: a strip of grass outside the pitch, LED advertising boards around it and corner flags. The grass of the field has a subtle texture. Like the rest of the theme, all of it is purely visual: it never changes a rule, the arena's logical size (D6), collisions or input.
+
+- **Where it is shown:** when the viewport's smaller side is at least 480 CSS pixels (desktops and tablets), with the HUD on top or at the side. On smaller viewports (phones) there is no stadium and the arena is exactly as large as without it. The HUD placement (§5.3, D6) is chosen as without the stadium, so the stadium never moves the HUD.
+- **Layout:** the stadium takes a band of 24 CSS pixels on every side of the arena: 8 pixels of outer grass next to the arena, then a 16-pixel LED board. It never overlaps the arena or the HUD, and everything stays inside the viewport. Touches on it are outside the arena, as before (§3.3).
+- **Outer grass:** darker than the field, with the field's mowing stripes continuing across it.
+- **Grass texture:** a subtle, fine grain over the field's stripes, beneath the markings, captured regions, walls and balls, faint enough that markings and walls stay as legible as before. It is generated once and is the same every time. Islands inside captured regions are repainted with plain stripes and have no grain, like the markings there.
+- **LED boards:** one board along each side of the stadium. The top and bottom boards read left to right; the side boards are turned to run along the field.
+  - Normally they show fictional sponsors (GOAL LOCK, CHALKLINE PAINTS, MESHWORKS NETS, GREENSIDE TURF, WHISTLE COLA, ORB & CO.), each on its own colored panel, scrolling slowly and continuously at 30 CSS pixels per second, so the sponsors on show keep changing. No real brand is shown or imitated.
+  - A fine grid of dark dots over the boards makes them look like LED screens.
+  - **Goal:** when a wall captures at least one orb (the moment the goal sound plays, §5.5), every board shows "GOAL!" in gold, flashing four times per second, for 1.5 s.
+  - **Foul:** on every foul (the moment the whistle plays, §5.5), every board shows "FOUL" in red for 1 s.
+  - **Level cleared:** when a level is cleared, every board shows "LEVEL N CLEAR" (N is the cleared level) until the next level starts or the game restarts.
+  - A message replaces the sponsors on every board at once. Priority: level cleared, then goal, then foul: a message never replaces one of higher priority, so a capture that clears the level shows "LEVEL N CLEAR". A new goal or foul restarts its own message. On defeat the boards show the sponsors.
+  - Restarting the game or starting the next level puts the boards back to the sponsors.
+- **Corner flags:** a small flag at each corner of the field, on the outer grass outside the arena, waving gently. It never covers the arena.
+- The scrolling, flashing and waving are driven by elapsed time, not by the frame rate.
+
 ### 5.5 Sound Effects
 
 #### Collision sound
@@ -233,12 +262,13 @@ Drawings and walls look like chalk lines painted on the pitch by a line-marking 
 - An orb that touches without bouncing (for example, one already moving away from the wall it overlaps) does not make a sound. An orb touching an in-progress drawing is not a collision: that cancels the drawing (D2) and is a foul (see below).
 - The collision sound is a soft kick of a soccer ball: a short, muffled, low-pitched thump played at a low volume.
 - Collisions that happen within the same rendered frame are played as one sound, so simultaneous impacts do not stack into a loud, clipped sound.
+- **Repeated bounces of the same two orbs are silent.** Two orbs can stay in contact for a while, for example squeezed together against a wall, and then bounce off each other on every frame. Played every time, that sounds like radio static. So a bounce between two orbs makes no sound when the same two orbs already bounced off each other less than 0.25 s before (measured from their previous bounce, heard or not). A pair that keeps bouncing makes one kick at its first contact, then stays silent until it has gone 0.25 s without bouncing. Bounces against arena boundaries and walls, and bounces between other pairs, are not affected. Restarting the game or starting the next level forgets all previous bounces.
 - Browsers block audio until the user interacts with the page. Collisions before the first interaction are silent; sounds play normally after it.
 
 #### Foul whistle
 
 - Every time a foul occurs, a referee's whistle must be played: a single short blow, as when a referee calls a foul.
-- A foul is a failed attempt as defined in D3: every rejected or canceled drawing. A click or tap that never started a drawing (§3.3) is not a foul and plays no whistle. A foul is the same event that increments the HUD's foul counter and shows the failure feedback (§3.7).
+- A foul is a failed attempt as defined in D3: every rejected or canceled drawing. A click or tap that never started a drawing, and a drawing discarded as too short (§3.3), are not fouls and play no whistle. A foul is the same event that increments the HUD's foul counter and shows the failure feedback (§3.7).
 - A valid wall whose region is too large is not a foul (D3), so it plays no whistle.
 - The foul that triggers defeat also plays the whistle.
 - A foul always follows the player's input, so the whistle plays even on the player's very first interaction.
@@ -393,6 +423,7 @@ The initial implementation must satisfy the following scenarios:
 | Draw a region larger than the maximum area | Capture is rejected |
 | Draw a region containing no active orbs | No capture occurs |
 | Draw through an active orb | Drawing is rejected |
+| Start drawing and release it shorter than the minimum length | The line disappears; no wall, no foul, no whistle |
 | Orb hits a wall during construction | Drawing is canceled |
 | Capture all orbs of a level | The level-cleared screen shows the level-clear bonuses |
 | Start the next level | Empty arena, next level's orbs and limits, fouls reset, score kept |
@@ -408,13 +439,20 @@ The initial implementation must satisfy the following scenarios:
 | View the arena | Arena looks like a green soccer field; orbs look like soccer balls |
 | Watch a moving ball | It rolls in its direction of travel and leaves a fading motion-blur trail |
 | An orb bounces off an arena boundary, a wall or another orb | A soft kick sound plays |
+| Two orbs stay in contact and keep bouncing off each other | One kick at the first contact, then silence until they have been apart 0.25 s (no static) |
 | Capture an orb | The captured region looks like a goal net with the ball trapped behind it |
+| Capture an orb | The net briefly ripples out from the ball, like a real net being hit, then settles |
 | Draw a line | A dashed chalk line marches towards a pulsing tip |
 | Bring the drawing's end near a wall, the arena edge or its start | A gold ring marks where it would attach |
 | An active ball approaches the drawing | The line heats from white to red |
 | Release a valid drawing | The wall is painted from start to end as a chalk line |
 | A drawing is rejected or canceled | The failed line breaks into red pieces that fall and fade |
 | A drawing is rejected or canceled (a foul) | A single referee whistle blow plays |
+| View the game on a desktop or tablet | The field is surrounded by outer grass, LED boards with fictional sponsors and corner flags |
+| Capture an orb | Every LED board flashes "GOAL!" |
+| Commit a foul | Every LED board shows "FOUL" in red |
+| Clear a level | Every LED board shows "LEVEL N CLEAR" until the next level |
+| Play on a phone | No stadium is shown and the arena keeps its full size |
 | Capture one or more orbs with a wall | A short stadium crowd cheer ("ahhh", at most 2 s) plays once as the goal net appears |
 
 ## 10. Future Features
@@ -467,7 +505,7 @@ Resolves: whether invalid drawings consume lives.
 - Every rejected or canceled drawing counts as one failed attempt.
 - In the game, following the soccer theme (§5.4), a failed attempt is called a **foul**: the HUD counts fouls, and the referee blows the whistle for each one (§5.5). This is a name only; the rules below are unchanged.
 - A press released or canceled before its drawing started (a click or tap, §3.3) is not a drawing and does not count.
-- Once a drawing has started, it counts as usual, including when it is released shorter than the minimum drawing length.
+- A drawing released shorter than the minimum drawing length is discarded and does not count (§3.3). Until 2026-11-30 it was rejected and counted as a failed attempt; this was changed because losing a foul for a line that was merely too short felt unfair.
 - Defeat is triggered when the number of failed attempts exceeds the configured `maxFailedAttempts` (§3.8).
 - A valid wall whose enclosed region exceeds the maximum capture area is not a failed attempt: the wall stays and no capture occurs.
 
@@ -483,7 +521,7 @@ Resolves: whether captured regions remain physically separated.
 
 Resolves: whether the maximum capture area applies to the entire region or the individual region containing each captured orb, and how multiple regions created by a single drawing are evaluated.
 
-- The maximum capture area (default 15% of the total arena area) applies to each enclosed region on its own.
+- The maximum capture area (default 7.5% of the total arena area; set per level by D10) applies to each enclosed region on its own.
 - When one drawing creates several regions, each region is evaluated independently.
 
 #### D6 — Arena proportions and resizing
@@ -492,6 +530,7 @@ Resolves: whether the arena should preserve a fixed aspect ratio or use all avai
 
 - The arena keeps a fixed aspect ratio and scales to fit the available viewport.
 - The HUD is placed beside or above the arena, depending on orientation and available space.
+- Neither the HUD nor the stadium surround (§5.4) overlaps the arena.
 - All game state uses a fixed logical coordinate space, independent of screen size.
 - Rendering scales logical coordinates to screen pixels, so resizing does not change the relative positions or proportions of game elements.
 
@@ -523,23 +562,24 @@ Replaces D7. Resolves: what happens when every orb is captured, and how difficul
 - Restart (the HUD button or "Play again") always starts a new game at level 1 with a score of 0. There is no restart of a single level.
 - Each level sets four values: number of orbs, orb speed, maximum capture area and foul limit. The orb radius (12) and the minimum drawing length come from the base configuration (§4).
 
-Level table (final balancing values, approved 2026-11-25):
+Level table (balancing values approved 2026-11-25; on 2026-11-30 every maximum capture area was halved and the area now keeps shrinking after level 10):
 
 | Level | Orbs | Speed (units/s) | Max capture area | Fouls allowed |
 | --- | --- | --- | --- | --- |
-| 1 | 3 | 220 | 15% | 4 |
-| 2 | 4 | 230 | 15% | 4 |
-| 3 | 5 | 240 | 14% | 3 |
-| 4 | 6 | 250 | 13% | 3 |
-| 5 | 7 | 250 | 12% | 3 |
-| 6 | 8 | 260 | 11% | 3 |
-| 7 | 9 | 270 | 10% | 3 |
-| 8 | 10 | 280 | 10% | 2 |
-| 9 | 11 | 290 | 9% | 2 |
-| 10 | 12 | 300 | 8% | 2 |
-| 11 and later | 1 more per level, at most 16 | 300 | 8% | 2 |
+| 1 | 3 | 220 | 7.5% | 4 |
+| 2 | 4 | 230 | 7.5% | 4 |
+| 3 | 5 | 240 | 7% | 3 |
+| 4 | 6 | 250 | 6.5% | 3 |
+| 5 | 7 | 250 | 6% | 3 |
+| 6 | 8 | 260 | 5.5% | 3 |
+| 7 | 9 | 270 | 5% | 3 |
+| 8 | 10 | 280 | 5% | 2 |
+| 9 | 11 | 290 | 4.5% | 2 |
+| 10 | 12 | 300 | 4% | 2 |
+| 11 and later | 1 more per level, at most 16 | 300 | 0.25 percentage points less per level, at least 3% | 2 |
 
-- Speed never exceeds 300 (playtesting found 320 too fast, §4). The orb count never exceeds 16 and the maximum capture area never goes below 8%.
+- Levels 11 to 14 have a maximum capture area of 3.75%, 3.5%, 3.25% and 3%. From level 14 on, every value is at its limit: 16 orbs, speed 300, 3% maximum capture area and 2 fouls.
+- Speed never exceeds 300 (playtesting found 320 too fast, §4). The orb count never exceeds 16 and the maximum capture area never goes below 3% (about 137 × 137 arena units, still several times the area of a ball).
 
 #### D11 — Per-level scoring
 

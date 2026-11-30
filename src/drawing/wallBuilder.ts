@@ -28,8 +28,12 @@ export function createWallBuilderOptions(
 export type WallBuildOutcome =
   /** The drawing was valid; the caller adds `wall` to the arena. */
   | { readonly kind: 'wallCreated'; readonly wall: Wall }
+  /**
+   * The drawing was released shorter than the minimum length: it is simply
+   * removed. Not a wall and not a failed attempt (REQUIREMENTS §3.3, D3).
+   */
+  | { readonly kind: 'discarded'; readonly reason: 'tooShort' }
   /** The drawing was released but is not a valid wall (REQUIREMENTS §3.4). */
-  | { readonly kind: 'rejected'; readonly reason: 'tooShort' }
   | { readonly kind: 'rejected'; readonly reason: 'touchesOrb'; readonly orbId: number }
   /** The drawing was canceled before release (REQUIREMENTS §3.7, D2, D8). */
   | { readonly kind: 'canceled'; readonly reason: 'orbContact'; readonly orbId: number }
@@ -128,13 +132,14 @@ export class WallBuilder {
     if (result === undefined || result.kind === 'notStarted') {
       return undefined;
     }
+    // Too short, before or after snapping: discarded, checked before anything else (§3.3).
     if (result.kind === 'tooShort') {
-      return { kind: 'rejected', reason: 'tooShort' };
+      return { kind: 'discarded', reason: 'tooShort' };
     }
 
     const wall = this.shapeWall(result.path, walls);
     if (polylineLength(wall.path) < this.options.drawing.minLength) {
-      return { kind: 'rejected', reason: 'tooShort' };
+      return { kind: 'discarded', reason: 'tooShort' };
     }
 
     const touched = findTouchedOrb(wall.path, orbs);

@@ -17,15 +17,17 @@ games, but your walls can take any shape.
 - Soccer balls bounce continuously around the field, off its edges, off the
   walls you draw and off each other.
 - Press and drag (mouse or touch) to draw a wall. It can be straight, diagonal
-  or completely free-form. A click or tap without dragging draws nothing.
+  or completely free-form. A click or tap without dragging draws nothing,
+  and a line released too short simply disappears (it is not a foul).
   The drawing is a dashed chalk line; a gold ring shows where it will attach
   when you release, and the line turns red as a ball gets close.
 - When you release, a valid path becomes a permanent wall. A wall encloses a
   region when it forms a closed loop, or when it starts and ends on other walls
   or the field's edges.
 - An enclosed region captures every ball inside it, as long as it is no larger
-  than the maximum capture area (15% of the field). The region becomes a goal
-  net with the balls trapped behind it, and the crowd cheers. A region
+  than the maximum capture area (7.5% of the field on level 1, shrinking every
+  level down to 3%). The region becomes a goal net with the balls trapped
+  behind it, and the crowd cheers. A region
   with no balls captures nothing, and a region that is too large just stays a
   wall: neither is a foul.
 - A drawing is a **foul** if it passes through a ball, or if a ball touches the
@@ -48,11 +50,15 @@ The full rules are in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
   Stress-tested with dozens of fast balls and hundreds of wall segments
 - Detection of regions of any polygonal shape, with area-based capture rules
 - Endless levels from a difficulty table: from 3 balls at speed 220 (field
-  units per second, on a 1000 × 625 field) with a 15% maximum capture area,
-  up to 16 balls at speed 300 with 8%
-- Soccer theme: a striped green field with faint markings, shaded balls that
-  roll in their direction of travel with a motion-blur trail, walls painted
-  like chalk lines, and goal nets over captured regions
+  units per second, on a 1000 × 625 field) with a 7.5% maximum capture area,
+  up to 16 balls at speed 300 with 3%
+- Soccer theme: a striped green field with a subtle grass texture and faint
+  markings, shaded balls that roll in their direction of travel with a
+  motion-blur trail, walls painted like chalk lines, and goal nets over
+  captured regions
+- A stadium around the field on desktops and tablets: outer grass, waving
+  corner flags and LED boards with fictional sponsors that flash "GOAL!",
+  "FOUL" and "LEVEL N CLEAR"
 - Stadium-scoreboard HUD in the bundled Orbitron font: cards for the level,
   captured and remaining balls, the level's time, score (it pops when it goes
   up) and fouls (shown as pips), a pill restart button, and animated

@@ -9,8 +9,8 @@ import {
 } from '../../src/config/gameConfig';
 
 describe('DEFAULT_GAMEPLAY_CONFIG', () => {
-  it('uses a 15% maximum capture area (REQUIREMENTS §4)', () => {
-    expect(DEFAULT_GAMEPLAY_CONFIG.maxCaptureAreaRatio).toBe(0.15);
+  it('uses a 7.5% maximum capture area (REQUIREMENTS §4)', () => {
+    expect(DEFAULT_GAMEPLAY_CONFIG.maxCaptureAreaRatio).toBe(0.075);
   });
 
   it('starts with 7 orbs (REQUIREMENTS §4)', () => {

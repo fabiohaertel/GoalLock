@@ -5,7 +5,11 @@ import { arenaToScreen, screenToArena } from '../../src/layout/arenaTransform';
 import {
   HUD_FIELD_COUNT,
   MIN_TOUCH_TARGET,
+  STADIUM_APRON_WIDTH,
+  STADIUM_BAND,
+  STADIUM_BOARD_THICKNESS,
   computeLayout,
+  showsStadium,
   type ScreenLayout,
   type Viewport,
 } from '../../src/layout/screenLayout';
@@ -210,5 +214,106 @@ describe('arenaToScreen', () => {
     const back = screenToArena(arenaToScreen(point, transform), transform);
     expect(back.x).toBeCloseTo(point.x, 9);
     expect(back.y).toBeCloseTo(point.y, 9);
+  });
+});
+
+describe('computeLayout — stadium (REQUIREMENTS §5.1, §5.4)', () => {
+  const WITH_STADIUM = [
+    'desktop 1280×800',
+    'desktop 1920×1080 @2x',
+    'tablet portrait 768×1024',
+    'tablet landscape 1024×768',
+  ];
+  const WITHOUT_STADIUM = [
+    'phone portrait 390×844',
+    'phone landscape 844×390',
+    'small phone portrait 320×568',
+    'very short window 900×200',
+  ];
+
+  it('is shown on desktops and tablets, and not on phones or short windows', () => {
+    for (const name of WITH_STADIUM) expect(computeLayout(VIEWPORTS[name] as Viewport, ARENA).stadium, name).not.toBeNull();
+    for (const name of WITHOUT_STADIUM) expect(computeLayout(VIEWPORTS[name] as Viewport, ARENA).stadium, name).toBeNull();
+  });
+
+  it('is shown with the HUD at the side too, on a wide desktop', () => {
+    const layout = computeLayout(VIEWPORTS['desktop 1920×1080 @2x'] as Viewport, ARENA);
+    expect(layout.hud.placement).toBe('side');
+    expect(layout.stadium).not.toBeNull();
+  });
+
+  it('uses the viewport size threshold of 480 CSS pixels on the smaller side', () => {
+    expect(showsStadium({ width: 1000, height: 480, pixelRatio: 1 })).toBe(true);
+    expect(showsStadium({ width: 1000, height: 479, pixelRatio: 1 })).toBe(false);
+    expect(showsStadium({ width: 479, height: 1000, pixelRatio: 1 })).toBe(false);
+  });
+
+  for (const name of WITH_STADIUM) {
+    describe(name, () => {
+      const viewport = VIEWPORTS[name] as Viewport;
+      const layout = computeLayout(viewport, ARENA);
+      const stadium = layout.stadium;
+      if (stadium === null) throw new Error('expected a stadium');
+      const r = viewport.pixelRatio;
+      const boards = Object.values(stadium.boards);
+
+      it('takes a 24-pixel band: 8 pixels of outer grass, then a 16-pixel board', () => {
+        expect(STADIUM_BAND).toBe(24);
+        expect(STADIUM_APRON_WIDTH).toBe(8);
+        expect(STADIUM_BOARD_THICKNESS).toBe(16);
+        expect(stadium.apronWidth).toBeCloseTo(8 * r, 9);
+        expect(stadium.boardThickness).toBeCloseTo(16 * r, 9);
+        expect(stadium.apron.x).toBeCloseTo(layout.arenaRect.x - 8 * r, 9);
+        expect(stadium.apron.y).toBeCloseTo(layout.arenaRect.y - 8 * r, 9);
+        expect(stadium.apron.width).toBeCloseTo(layout.arenaRect.width + 16 * r, 9);
+        expect(stadium.apron.height).toBeCloseTo(layout.arenaRect.height + 16 * r, 9);
+      });
+
+      it('surrounds the outer grass with four boards that touch it and each other', () => {
+        const { top, bottom, left, right } = stadium.boards;
+        const a = stadium.apron;
+        expect(top.y + top.height).toBeCloseTo(a.y, 9);
+        expect(bottom.y).toBeCloseTo(a.y + a.height, 9);
+        expect(left.x + left.width).toBeCloseTo(a.x, 9);
+        expect(right.x).toBeCloseTo(a.x + a.width, 9);
+        expect(top.x).toBeCloseTo(left.x, 9);
+        expect(top.x + top.width).toBeCloseTo(right.x + right.width, 9);
+        expect(left.y).toBeCloseTo(a.y, 9);
+        expect(left.height).toBeCloseTo(a.height, 9);
+      });
+
+      it('stays inside the viewport and never overlaps the arena, the HUD or another board', () => {
+        for (const rect of [stadium.apron, ...boards]) expect(inside(rect, layout)).toBe(true);
+        for (const board of boards) {
+          expect(overlaps(board, layout.arenaRect)).toBe(false);
+          expect(overlaps(board, layout.hud.rect)).toBe(false);
+          expect(overlaps(board, stadium.apron)).toBe(false);
+        }
+        expect(overlaps(stadium.apron, layout.hud.rect)).toBe(false);
+        for (let i = 0; i < boards.length; i++) {
+          for (let j = i + 1; j < boards.length; j++) {
+            expect(overlaps(boards[i] as Rect, boards[j] as Rect)).toBe(false);
+          }
+        }
+      });
+
+      it('costs the arena only the band: the largest arena that fits with 24 pixels free on each side', () => {
+        // The largest arena that the HUD leaves room for, without the band.
+        const hud = layout.hud.rect;
+        const free =
+          layout.hud.placement === 'top'
+            ? { width: viewport.width - 16, height: viewport.height - hud.height / r - 8 }
+            : { width: viewport.width - hud.width / r - 8, height: viewport.height - 16 };
+        const band = 2 * STADIUM_BAND;
+        const expected = Math.min((free.width - band) / ARENA.width, (free.height - band) / ARENA.height);
+        expect(layout.arena.scale / r).toBeCloseTo(expected, 9);
+      });
+    });
+  }
+
+  it('leaves the arena exactly as large as before where there is no stadium', () => {
+    // Phone portrait: same arena as a layout computed without any band (fills the width minus padding).
+    const layout = computeLayout(VIEWPORTS['phone portrait 390×844'] as Viewport, ARENA);
+    expect(layout.arenaRect.width / layout.pixelRatio).toBeCloseTo(390 - 16, 9);
   });
 });

@@ -36,14 +36,14 @@ export interface GameplayConfig {
 }
 
 /**
- * Initial balancing defaults. Only `maxCaptureAreaRatio` (15%) is fixed by the
+ * Initial balancing defaults. Only `maxCaptureAreaRatio` (7.5%) is fixed by the
  * requirements; the other values are provisional prototype values.
  */
 export const DEFAULT_GAMEPLAY_CONFIG: GameplayConfig = Object.freeze({
   initialOrbCount: 7,
   orbRadius: 12,
   orbSpeed: 250,
-  maxCaptureAreaRatio: 0.15,
+  maxCaptureAreaRatio: 0.075,
   minDrawingLength: 40,
   maxFailedAttempts: 3,
 });
